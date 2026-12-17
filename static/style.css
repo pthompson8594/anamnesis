@@ -10,6 +10,8 @@ a { color: var(--accent); }
 body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
 header { display: flex; align-items: center; gap: 2rem; padding: .8rem 1.5rem; border-bottom: 1px solid var(--line); }
 header h1 { font-size: 1.15rem; margin: 0; letter-spacing: .02em; }
+header h1 { display: flex; align-items: center; gap: .45rem; }
+header h1 .logo { width: 1.5em; height: 1.5em; display: block; }
 header nav { display: flex; gap: .3rem; }
 header nav a { padding: .3rem .8rem; border-radius: 6px; color: var(--fg); text-decoration: none; }
 header nav a:hover { background: var(--line); }

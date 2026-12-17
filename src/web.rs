@@ -55,6 +55,9 @@ pub fn router(state: AppState, auth: Arc<auth::Auth>) -> Router {
         .route("/api/recycle/delete", post(api_recycle_delete))
         .route("/api/activity", get(api_activity))
         .route("/api/where", get(api_where))
+        .route("/static/icon.svg", get(icon_svg))
+        .route("/favicon.ico", get(icon_png32))
+        .route("/apple-touch-icon.png", get(icon_png180))
         .route("/static/style.css", get(style_css))
         .route("/static/explorer.js", get(explorer_js))
         .route("/static/jobs.js", get(jobs_js))
@@ -1073,6 +1076,19 @@ async fn explorer_js() -> Response {
         include_str!("../static/explorer.js"),
     )
         .into_response()
+}
+
+fn image(ctype: &'static str, body: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, ctype), (header::CACHE_CONTROL, "max-age=86400")], body).into_response()
+}
+async fn icon_svg() -> Response {
+    image("image/svg+xml", include_bytes!("../static/icon.svg"))
+}
+async fn icon_png32() -> Response {
+    image("image/png", include_bytes!("../static/icon-32.png"))
+}
+async fn icon_png180() -> Response {
+    image("image/png", include_bytes!("../static/icon-180.png"))
 }
 
 async fn style_css() -> Response {

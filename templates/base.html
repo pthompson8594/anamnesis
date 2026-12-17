@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Anamnesis{% endblock %}</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/jobs.js"></script>
 </head>
 <body class="{% block bodyclass %}{% endblock %}">
 <header>
-  <h1>Anamnesis</h1>
+  <h1><img class="logo" src="/static/icon.svg" alt="">Anamnesis</h1>
   <nav>
     <a href="/snapshots"{% if tab == "snapshots" %} class="active"{% endif %}>Snapshots</a>
     <a href="/recycle"{% if tab == "recycle" %} class="active"{% endif %}>Recycle bin</a>
