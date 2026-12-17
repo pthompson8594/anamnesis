@@ -152,11 +152,15 @@ unrelated flash-card program. To switch over on hermes:
 
 ```sh
 sudo systemctl disable --now mnemosyne@pthompson13
-sudo apt install /tmp/anamnesis_0.2.0-1_amd64.deb   # removes the old package, copies the restore log
+sudo dpkg -i /tmp/anamnesis_0.2.0-1_amd64.deb      # removes the old package, copies the restore log
 mv ~/.config/mnemosyne ~/.config/anamnesis
 sudo systemctl enable --now anamnesis@pthompson13
 sudo apt purge mnemosyne                              # if it is still listed as "rc"
 ```
+
+Use `dpkg -i` here, not `apt install`: apt may "solve" the conflict by
+upgrading the old package to Debian's flash-card `mnemosyne` instead of
+removing it. If that happened, `sudo apt purge mnemosyne && sudo apt autoremove --purge`.
 
 Update any sudoers rule that names `mnemosyne@pthompson13` to `anamnesis@pthompson13`.
 
