@@ -1,0 +1,278 @@
+//! Background "changes below?" scan for one snapshot.
+//!
+//! One pass walks the snapshot and the live NAS side by side (names, sizes,
+//! mtimes only) and records, for every folder present on both sides, whether
+//! anything below it differs. Results appear per folder as soon as its subtree
+//! is done, so the UI can show markers while the scan is still running.
+//! Only one scan runs at a time; results are kept for a while because the
+//! snapshot side never changes (the live side can, hence the expiry).
+
+use crate::listing::{self, Status};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirState {
+    Same,
+    Differs,
+    /// One side could not be read.
+    Unreadable,
+}
+
+impl DirState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DirState::Same => "same",
+            DirState::Differs => "differs",
+            DirState::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// Differences directly inside one folder (not below it).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Here {
+    pub deleted: usize,
+    pub changed: usize,
+    pub new: usize,
+}
+
+pub struct Scan {
+    results: Mutex<HashMap<String, DirState>>,
+    /// Folders with differences directly in them: where the changes actually are.
+    here: Mutex<HashMap<String, Here>>,
+    started: Instant,
+    finished: Mutex<Option<SystemTime>>,
+    /// Set when the scan stopped early (cancelled or over budget).
+    incomplete: AtomicBool,
+    cancel: AtomicBool,
+    visited: AtomicUsize,
+}
+
+#[derive(Debug)]
+pub struct Progress {
+    pub done: bool,
+    pub incomplete: bool,
+    pub visited: usize,
+    pub finished: Option<SystemTime>,
+}
+
+impl Scan {
+    pub fn get(&self, path: &str) -> Option<DirState> {
+        self.results.lock().unwrap().get(path).copied()
+    }
+
+    /// All folders with direct differences found so far, sorted by path.
+    pub fn change_list(&self) -> Vec<(String, Here)> {
+        let mut v: Vec<_> = self.here.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+
+    pub fn progress(&self) -> Progress {
+        let finished = *self.finished.lock().unwrap();
+        Progress {
+            done: finished.is_some(),
+            incomplete: self.incomplete.load(Ordering::Relaxed),
+            visited: self.visited.load(Ordering::Relaxed),
+            finished,
+        }
+    }
+}
+
+pub struct Limits {
+    pub max_entries: usize,
+    pub max_time: Duration,
+    /// How long finished results are reused before a new scan starts.
+    pub ttl: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_entries: 5_000_000,
+            max_time: Duration::from_secs(30 * 60),
+            ttl: Duration::from_secs(10 * 60),
+        }
+    }
+}
+
+pub struct Scanner {
+    scans: Mutex<HashMap<String, Arc<Scan>>>,
+    limits: Limits,
+}
+
+impl Scanner {
+    pub fn new(limits: Limits) -> Self {
+        Self { scans: Mutex::new(HashMap::new()), limits }
+    }
+
+    /// Returns the scan for `snap`, starting one if there is none, it expired,
+    /// or `restart` is set. Starting a scan cancels any other running scan.
+    /// `snap` must be a name from a fresh snapshot listing.
+    pub fn get_or_start(&self, snap: &str, snap_root: &Path, live_root: &Path, restart: bool) -> Arc<Scan> {
+        let mut scans = self.scans.lock().unwrap();
+        if let Some(s) = scans.get(snap) {
+            let p = s.progress();
+            let fresh = match p.finished {
+                None => true, // still running
+                Some(t) => !p.incomplete && t.elapsed().unwrap_or_default() < self.limits.ttl,
+            };
+            if fresh && !restart {
+                return s.clone();
+            }
+        }
+        for s in scans.values() {
+            s.cancel.store(true, Ordering::Relaxed);
+        }
+        // Keep only finished scans of other snapshots (cheap to hold), drop this one's.
+        scans.retain(|k, s| k != snap && s.progress().done);
+        let scan = Arc::new(Scan {
+            results: Mutex::new(HashMap::new()),
+            here: Mutex::new(HashMap::new()),
+            started: Instant::now(),
+            finished: Mutex::new(None),
+            incomplete: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            visited: AtomicUsize::new(0),
+        });
+        scans.insert(snap.to_owned(), scan.clone());
+        let (s, sr, lr) = (scan.clone(), snap_root.to_path_buf(), live_root.to_path_buf());
+        let (max_entries, max_time) = (self.limits.max_entries, self.limits.max_time);
+        std::thread::Builder::new()
+            .name("change-scan".into())
+            .spawn(move || {
+                let t = Instant::now();
+                walk(&s, &sr, &lr, String::new(), max_entries, max_time);
+                *s.finished.lock().unwrap() = Some(SystemTime::now());
+                tracing::info!(
+                    "change scan of {} done in {:.1}s, {} entries{}",
+                    sr.display(),
+                    t.elapsed().as_secs_f32(),
+                    s.visited.load(Ordering::Relaxed),
+                    if s.incomplete.load(Ordering::Relaxed) { " (stopped early)" } else { "" }
+                );
+            })
+            .expect("spawn scan thread");
+        scan
+    }
+}
+
+/// Post-order walk of one folder present on both sides. Returns whether
+/// anything at or below it differs, and records that for `rel`.
+fn walk(scan: &Scan, snap: &Path, live: &Path, rel: String, max_entries: usize, max_time: Duration) -> bool {
+    if scan.cancel.load(Ordering::Relaxed)
+        || scan.visited.load(Ordering::Relaxed) > max_entries
+        || scan.started.elapsed() > max_time
+    {
+        scan.incomplete.store(true, Ordering::Relaxed);
+        return false; // not recorded: the UI keeps showing it as pending/unknown
+    }
+    let top = rel.is_empty();
+    let (sl, ll) = match (listing::list_dir(snap, top), listing::list_dir(live, top)) {
+        (Ok(s), Ok(l)) => (s, l),
+        _ => {
+            scan.results.lock().unwrap().insert(rel, DirState::Unreadable);
+            return false;
+        }
+    };
+    scan.visited.fetch_add(sl.entries.len() + ll.entries.len(), Ordering::Relaxed);
+    let mut here = Here::default();
+    let mut subdirs: Vec<String> = Vec::new();
+    for row in listing::compare(&sl.entries, &ll.entries) {
+        match row.status {
+            Status::Same if row.is_dir() => subdirs.push(row.name),
+            Status::Same => {}
+            Status::Deleted => here.deleted += 1,
+            Status::Changed => here.changed += 1,
+            Status::New => here.new += 1,
+        }
+    }
+    let mut differs = here != Here::default();
+    if differs {
+        scan.here.lock().unwrap().insert(rel.clone(), here);
+    }
+    let mut complete = true;
+    for name in subdirs {
+        let child_rel = if top { name.clone() } else { format!("{rel}/{name}") };
+        differs |= walk(scan, &snap.join(&name), &live.join(&name), child_rel.clone(), max_entries, max_time);
+        if scan.get(&child_rel).is_none() {
+            complete = false; // child was cut off
+        }
+    }
+    // A folder whose subtree was cut off is only recorded if we already know it differs.
+    if complete || differs {
+        let state = if differs { DirState::Differs } else { DirState::Same };
+        scan.results.lock().unwrap().insert(rel, state);
+    }
+    differs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait(scan: &Scan) {
+        for _ in 0..500 {
+            if scan.progress().done {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("scan did not finish");
+    }
+
+    #[test]
+    fn marks_folders_with_changes_below() {
+        let dir = std::env::temp_dir().join(format!("anamnesis-scantest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (s, l) = (dir.join("s"), dir.join("l"));
+        for root in [&s, &l] {
+            for d in ["a/b/c", "a/quiet", "x/y"] {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+            }
+        }
+        // Same file on both sides, same mtime.
+        std::fs::write(s.join("a/quiet/f"), "x").unwrap();
+        std::fs::write(l.join("a/quiet/f"), "x").unwrap();
+        let t = std::fs::metadata(s.join("a/quiet/f")).unwrap().modified().unwrap();
+        std::fs::File::options().write(true).open(l.join("a/quiet/f")).unwrap().set_modified(t).unwrap();
+        // Deep deletion: only in the snapshot.
+        std::fs::write(s.join("a/b/c/gone.mkv"), "x").unwrap();
+
+        let scanner = Scanner::new(Limits::default());
+        let scan = scanner.get_or_start("snap1", &s, &l, false);
+        wait(&scan);
+        assert_eq!(scan.get(""), Some(DirState::Differs));
+        assert_eq!(scan.get("a"), Some(DirState::Differs));
+        assert_eq!(scan.get("a/b"), Some(DirState::Differs));
+        assert_eq!(scan.get("a/b/c"), Some(DirState::Differs));
+        assert_eq!(scan.get("a/quiet"), Some(DirState::Same));
+        assert_eq!(scan.get("x"), Some(DirState::Same));
+        assert_eq!(scan.get("x/y"), Some(DirState::Same));
+        assert!(!scan.progress().incomplete);
+        assert_eq!(scan.change_list(), [("a/b/c".to_owned(), Here { deleted: 1, changed: 0, new: 0 })]);
+
+        // Reused while fresh, replaced on restart.
+        let again = scanner.get_or_start("snap1", &s, &l, false);
+        assert!(Arc::ptr_eq(&scan, &again));
+        let fresh = scanner.get_or_start("snap1", &s, &l, true);
+        assert!(!Arc::ptr_eq(&scan, &fresh));
+        wait(&fresh);
+
+        // Over budget: stops early, never claims "same" for unvisited folders.
+        let tiny = Scanner::new(Limits { max_entries: 0, ..Limits::default() });
+        let cut = tiny.get_or_start("snap1", &s, &l, false);
+        wait(&cut);
+        assert!(cut.progress().incomplete);
+        assert_ne!(cut.get("x"), Some(DirState::Same));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

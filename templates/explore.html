@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Explorer · Anamnesis{% endblock %}
+{% block bodyclass %}app{% endblock %}
+{% block content %}
+<div class="explorer" id="explorer">
+  <div class="toolbar">
+    <button type="button" id="btn-back" title="Back (Alt+←)">←</button>
+    <button type="button" id="btn-fwd" title="Forward (Alt+→)">→</button>
+    <button type="button" id="btn-up" title="Up (Backspace)">↑</button>
+    <div class="pathbar" id="pathbar" title="Click empty space to type a path"></div>
+    <input type="search" id="filter" placeholder="Filter this folder" autocomplete="off">
+  </div>
+  <div class="toolbar second">
+    <div class="snap-pick">
+      <button type="button" id="btn-older" title="Older snapshot, same folder ([)">◀</button>
+      <button type="button" id="snap-btn" aria-haspopup="dialog" title="Pick a snapshot from the calendar"><span class="cal-ico">📅</span> <span id="snap-text">…</span> ▾</button>
+      <button type="button" id="btn-newer" title="Newer snapshot, same folder (])">▶</button>
+      <div class="snap-pop" id="snap-pop" hidden role="dialog" aria-label="Pick a snapshot"></div>
+    </div>
+    <div class="seg" role="group" aria-label="Mode">
+      <button type="button" data-mode="compare" title="Snapshot vs live: shows deleted, changed and new">Compare with live</button>
+      <button type="button" data-mode="browse" title="The snapshot as it was">Snapshot only</button>
+    </div>
+    <label id="only-wrap"><input type="checkbox" id="only-changes"> Only differences</label>
+    <button type="button" id="btn-next" title="Go to the next folder with deleted, changed or new items (N)">Next change ▸</button>
+    <div class="spacer"></div>
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" data-view="details" title="Details view">☰ Details</button>
+      <button type="button" data-view="icons" title="Icons view">▦ Icons</button>
+    </div>
+    <button type="button" id="btn-restore" disabled title="Restore the selected items from this snapshot">⟲ Restore…</button>
+  </div>
+  <div class="panes">
+    <aside class="side" id="side">
+      <div class="sidetabs" role="tablist">
+        <button type="button" data-side="tree" role="tab">Folders</button>
+        <button type="button" data-side="changes" role="tab" id="tab-changes">Changes</button>
+      </div>
+      <nav class="tree" id="tree" aria-label="Folders"></nav>
+      <div class="changes" id="changes" hidden></div>
+    </aside>
+    <section class="files" id="files" tabindex="0" aria-label="Files"></section>
+  </div>
+  <div class="statusbar">
+    <span id="status-left"></span>
+    <span id="status-scan"></span>
+    <span id="status-right">Times are server-local ({{ zone }} now)</span>
+  </div>
+</div>
+<ul class="ctxmenu" id="ctxmenu" hidden></ul>
+<script src="/static/explorer.js"></script>
+{% endblock %}
+{% block footer %}{% endblock %}

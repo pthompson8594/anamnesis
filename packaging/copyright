@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: anamnesis
+Comment: Private tool for a home NAS. Statically linked; includes Rust crates
+ under their own licences (MIT / Apache-2.0 and compatible), see Cargo.lock.
+
+Files: *
+Copyright: 2026 Patrick (pthompson13)
+License: All rights reserved

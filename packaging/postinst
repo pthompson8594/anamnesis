@@ -1,0 +1,77 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    # Renamed from "mnemosyne" (0.1.x): carry the restore log over once.
+    if [ -d /var/lib/mnemosyne ]; then
+        for old in /var/lib/mnemosyne/*/restores.log; do
+            [ -f "$old" ] || continue
+            u=$(basename "$(dirname "$old")")
+            new=/var/lib/anamnesis/$u/restores.log
+            if [ ! -e "$new" ]; then
+                mkdir -p "/var/lib/anamnesis/$u"
+                cp -p "$old" "$new"
+                chown "$(stat -c %U:%G "$old")" "/var/lib/anamnesis/$u" "$new" 2>/dev/null || true
+                echo "anamnesis: copied the restore log from $old"
+            fi
+        done
+    fi
+    if [ -d /run/systemd/system ]; then
+        # The unit's sandbox (ProtectSystem, PrivateTmp, ...) needs mount
+        # namespaces. Unprivileged containers without nesting refuse them and
+        # the service would fail with 217/USER or 226/NAMESPACE. Probe once;
+        # if it fails, switch those options off with a drop-in.
+        DROPIN_DIR=/etc/systemd/system/anamnesis@.service.d
+        DROPIN=$DROPIN_DIR/50-no-sandbox.conf
+        # Same sandbox settings as the unit, as an unprivileged user.
+        if systemd-run --quiet --wait --collect --service-type=exec \
+                -p User=nobody -p NoNewPrivileges=yes -p ProtectSystem=strict \
+                -p ProtectHome=read-only -p PrivateTmp=yes -p PrivateDevices=yes \
+                -p ProtectKernelTunables=yes -p ProtectControlGroups=yes \
+                -p RestrictSUIDSGID=yes /bin/true >/dev/null 2>&1; then
+            rm -f "$DROPIN"
+            rmdir "$DROPIN_DIR" 2>/dev/null || true
+        else
+            mkdir -p "$DROPIN_DIR"
+            cat > "$DROPIN" <<'CONF'
+# Written by the anamnesis package: this system cannot set up the service's
+# sandbox (mount namespaces / seccomp are not allowed here, e.g. an
+# unprivileged LXC container without "nesting"). The service still runs as
+# its own user with NoNewPrivileges.
+# Delete this file and run `systemctl daemon-reload` if that changes.
+[Service]
+ProtectSystem=no
+ProtectHome=no
+PrivateTmp=no
+PrivateDevices=no
+ProtectKernelTunables=no
+ProtectControlGroups=no
+RestrictSUIDSGID=no
+ReadWritePaths=
+CONF
+            echo "anamnesis: systemd sandboxing is not available here; running without it ($DROPIN)."
+        fi
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        # Upgrade: restart instances that are running so they use the new binary.
+        if [ -n "$2" ]; then
+            for unit in $(systemctl list-units --plain --no-legend --state=active 'anamnesis@*.service' 2>/dev/null | awk '{print $1}'); do
+                systemctl try-restart "$unit" || true
+            done
+        fi
+    fi
+    if [ -z "$2" ]; then
+        cat <<'MSG'
+
+Anamnesis is installed. To finish setting it up for a user (e.g. pthompson13):
+
+  1. As that user, create the config and choose the web password:
+       anamnesis init
+  2. As root, start the service for that user:
+       systemctl enable --now anamnesis@pthompson13
+  3. Open http://<this host>:8585
+
+See /usr/share/doc/anamnesis/README.md for details.
+
+MSG
+    fi
+fi
+exit 0

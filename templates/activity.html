@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Activity · Anamnesis{% endblock %}
+{% block bodyclass %}app{% endblock %}
+{% block content %}
+<div class="explorer">
+  <form class="toolbar where-bar" id="where-form">
+    <strong class="tb-title">Where did this go?</strong>
+    <input type="search" id="where-q" placeholder="A path like Media/Video/TV Shows/… or part of a file name" autocomplete="off">
+    <button type="submit">Search</button>
+  </form>
+  <div class="where-results" id="where-results" hidden></div>
+  <div class="toolbar second">
+    <div class="seg" role="group" aria-label="Show">
+      <button type="button" data-show="log">Delete log</button>
+      <button type="button" data-show="restores">Restores</button>
+    </div>
+    <span id="log-filters">
+      <input type="search" id="f-path" placeholder="Path contains…" autocomplete="off">
+      <select id="f-op">
+        <option value="">All actions</option>
+        <option value="unlinkat">Deleted</option>
+        <option value="renameat">Renamed / moved</option>
+        <option value="mkdirat">New folder</option>
+      </select>
+      <label>From <input type="date" id="f-from"></label>
+      <label>To <input type="date" id="f-to"></label>
+    </span>
+    <div class="spacer"></div>
+    <label>Look back <select id="f-days">
+      <option value="7">7 days</option><option value="30" selected>30 days</option>
+      <option value="90">90 days</option><option value="365">1 year</option><option value="3650">everything</option>
+    </select></label>
+    <button type="button" id="btn-refresh">↻ Refresh</button>
+  </div>
+  <div class="panes"><section class="files" id="files" tabindex="0" aria-label="Activity"></section></div>
+  <div class="statusbar">
+    <span id="status-left"></span>
+    <span id="status-right">Times are server-local ({{ zone }} now)</span>
+  </div>
+</div>
+<script src="/static/activity.js"></script>
+{% endblock %}
+{% block footer %}{% endblock %}

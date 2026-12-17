@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+case "$1" in
+    remove)
+        if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+        ;;
+    purge)
+        # The restore logs. Users' own ~/.config/anamnesis files are left alone.
+        rm -rf /var/lib/anamnesis
+        rm -f /etc/systemd/system/anamnesis@.service.d/50-no-sandbox.conf
+        rmdir /etc/systemd/system/anamnesis@.service.d 2>/dev/null || true
+        for link in /etc/systemd/system/multi-user.target.wants/anamnesis@*.service; do
+            [ -L "$link" ] && rm -f "$link"
+        done
+        if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+        ;;
+esac
+exit 0

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Anamnesis{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/jobs.js"></script>
+</head>
+<body class="{% block bodyclass %}{% endblock %}">
+<header>
+  <h1>Anamnesis</h1>
+  <nav>
+    <a href="/snapshots"{% if tab == "snapshots" %} class="active"{% endif %}>Snapshots</a>
+    <a href="/recycle"{% if tab == "recycle" %} class="active"{% endif %}>Recycle bin</a>
+    <a href="/activity"{% if tab == "activity" %} class="active"{% endif %}>Activity</a>
+  </nav>
+  <button type="button" class="theme-btn" id="theme-btn">🌓 Auto</button>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+{% block footer %}<footer>Times are server-local ({{ zone }} now).</footer>{% endblock %}
+</body>
+</html>

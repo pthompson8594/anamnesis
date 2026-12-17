@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Recycle bin · Anamnesis{% endblock %}
+{% block bodyclass %}app{% endblock %}
+{% block content %}
+<div class="explorer">
+  <div class="toolbar">
+    <strong class="tb-title">Recycle bin</strong>
+    <input type="search" id="filter" placeholder="Filter by name, folder or machine" autocomplete="off">
+    <div class="spacer"></div>
+    <button type="button" id="btn-refresh" title="Reload (F5)">↻ Refresh</button>
+    <button type="button" id="btn-restore" disabled title="Move the selected items back to where they were">⟲ Restore…</button>
+    <button type="button" id="btn-delete" class="danger-btn" disabled title="Delete the selected items for good (Del)">🗑 Delete…</button>
+    <button type="button" id="btn-empty" class="danger-btn" disabled title="Delete everything in the recycle bin for good">Empty bin…</button>
+  </div>
+  <div class="panes"><section class="files" id="files" tabindex="0" aria-label="Recycle bin"></section></div>
+  <div class="statusbar">
+    <span id="status-left"></span>
+    <span id="status-right">Times are server-local ({{ zone }} now)</span>
+  </div>
+</div>
+<ul class="ctxmenu" id="ctxmenu" hidden></ul>
+<script src="/static/recycle.js"></script>
+{% endblock %}
+{% block footer %}{% endblock %}

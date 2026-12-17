@@ -1,0 +1,16 @@
+# ~/.config/anamnesis/config.toml  (written by `anamnesis init`)
+# Every key is optional except password_hash; the values shown are the defaults.
+# After editing, restart:  sudo systemctl restart anamnesis@$USER
+
+listen = "0.0.0.0:8585"
+nas_root = "/NAS"
+snapshot_dir = "/NAS/.zfs/snapshot"
+recycle_dir = "/NAS/.recycle"
+recycle_days = 30                 # matches recycle-clean.timer
+journal_identifier = "smbd_audit"
+share_path = "/NAS"               # how Samba writes paths in the delete log
+username = "pthompson13"          # the Basic-auth login; also logged as "who" on restores
+# state_dir = "..."   # where restores.log lives; the service uses /var/lib/anamnesis/<user>
+
+# Change with:  anamnesis hash-password   (then paste the result here)
+password_hash = "$argon2id$..."

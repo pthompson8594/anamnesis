@@ -1,0 +1,35 @@
+# Anamnesis for one user:  systemctl enable --now anamnesis@<user>
+# Runs as that user (never root), reads ~<user>/.config/anamnesis/config.toml
+# (create it with `anamnesis init` as that user), keeps its restore log in
+# /var/lib/anamnesis/<user>/.
+#
+# The NAS must be writable for restores: /NAS by default. If your nas_root is
+# elsewhere:  systemctl edit anamnesis@<user>  and add
+#   [Service]
+#   ReadWritePaths=/your/nas
+[Unit]
+Description=Anamnesis NAS snapshot and recycle-bin browser (%i)
+Documentation=file:///usr/share/doc/anamnesis/README.md
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+User=%i
+ExecStart=/usr/bin/anamnesis serve
+Environment=ANAMNESIS_STATE_DIR=/var/lib/anamnesis/%i
+StateDirectory=anamnesis/%i
+Restart=on-failure
+RestartSec=10
+# Sandbox: read-only system and homes, writable NAS and state dir only.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=-/NAS
+
+[Install]
+WantedBy=multi-user.target
