@@ -4,8 +4,7 @@ A small web app on **hermes** that answers "what happened to my files, and give
 them back": it shows the NAS's ZFS snapshots, the Samba recycle bin and the
 delete log in one place, and restores files with a click. It never rolls back
 or overwrites anything, and the only thing it ever deletes is what you ask it to
-remove from the recycle bin. See [HANDOFF.md](HANDOFF.md) for the
-background and the full set of rules.
+remove from the recycle bin.
 
 Open `http://hermes:8585` on the LAN (one login, HTTP Basic auth).
 
@@ -143,7 +142,8 @@ Users' own config files are kept either way.
 While you have root on hermes, consider giving `pthompson13` sudo, so later upgrades don't
 need Proxmox access.
 
-Then run the acceptance test in HANDOFF.md section 9.
+Then test it end to end: create a file, wait for a snapshot, delete it through
+Samba, and restore it from both the recycle bin and the snapshot.
 
 ### Moving from the old name (mnemosyne 0.1.x)
 
