@@ -5,7 +5,7 @@ use crate::{
     config::Config,
     jobs, journal, recycle, who,
     listing::{self, Entry},
-    scan::Scanner,
+    scan::{self, Scanner},
     paths::{self, RelPath},
     snapshots::{self, Snapshot},
 };
@@ -143,7 +143,7 @@ fn fmt_time(t: Option<SystemTime>) -> String {
 /// Finds a snapshot by exact name in a fresh listing (safety rule 3): the
 /// returned root is built from the listed name, never from client input.
 fn find_snapshot(cfg: &Config, name: &str) -> Result<(Snapshot, PathBuf, Vec<Snapshot>), AppError> {
-    let (all, _) = snapshots::list(&cfg.snapshot_dir).map_err(|e| {
+    let (all, _) = snapshots::list(&cfg.snapshot_dir, cfg.snapshot_name_zone).map_err(|e| {
         AppError::internal(format!("could not read {}: {e}", cfg.snapshot_dir.display()))
     })?;
     let snap = all
@@ -212,9 +212,9 @@ struct ApiSnapshot {
 }
 
 async fn api_snapshots(State(st): State<AppState>) -> Response {
-    let dir = st.cfg.snapshot_dir.clone();
+    let (dir, zone) = (st.cfg.snapshot_dir.clone(), st.cfg.snapshot_name_zone);
     match blocking(move || {
-        snapshots::list(&dir).map_err(|e| AppError::internal(format!("could not read snapshots: {e}")))
+        snapshots::list(&dir, zone).map_err(|e| AppError::internal(format!("could not read snapshots: {e}")))
     })
     .await
     {
@@ -267,6 +267,9 @@ struct ApiList {
     mode: &'static str,
     path: String,
     live_missing: bool,
+    /// The cached change scan disagreed with this live listing and was dropped:
+    /// the page should ask for change markers again.
+    rescan: bool,
     snap_missing: bool,
     skipped: usize,
     entries: Vec<ApiEntry>,
@@ -294,7 +297,7 @@ fn api_side(e: &Option<Entry>) -> Option<ApiSide> {
 
 /// GET /api/list?snap&path&mode=compare|browse: one folder level.
 async fn api_list(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Response {
-    let cfg = st.cfg.clone();
+    let (cfg, scanner) = (st.cfg.clone(), st.scanner.clone());
     let res = blocking(move || {
         let compare = q.mode != "browse";
         let (snap, snap_root, _) = find_snapshot(&cfg, &q.snap)?;
@@ -323,7 +326,7 @@ async fn api_list(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Res
             Some(l) => list(l)?,
             None => Default::default(),
         };
-        let entries = if compare {
+        let entries: Vec<ApiEntry> = if compare {
             listing::compare(&sl.entries, &ll.entries)
                 .into_iter()
                 .map(|r| ApiEntry {
@@ -355,7 +358,24 @@ async fn api_list(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Res
                 })
                 .collect()
         };
+        // Cross-check the cached change scan against this fresh listing.
+        let mut rescan = false;
+        if compare && s.exists && live_exists
+            && let Some(scan) = scanner.peek(&snap.name)
+        {
+            let mut here = scan::Here::default();
+            for e in &entries {
+                match e.status {
+                    Some("deleted") => here.deleted += 1,
+                    Some("changed") => here.changed += 1,
+                    Some("new") => here.new += 1,
+                    _ => {}
+                }
+            }
+            rescan = scanner.check_against(&scan, rel.as_str(), here);
+        }
         Ok(ApiList {
+            rescan,
             snap_label: format!("{} ({})", snap.display_time(), snap.kind),
             snap: snap.name,
             mode: if compare { "compare" } else { "browse" },
@@ -1020,7 +1040,7 @@ async fn api_where(State(st): State<AppState>, Query(q): Query<WhereQuery>) -> R
             })
             .collect();
         // For each exact path found: does it exist now, and the newest snapshot with it.
-        let snaps = snapshots::list(&cfg.snapshot_dir).map(|(s, _)| s).unwrap_or_default();
+        let snaps = snapshots::list(&cfg.snapshot_dir, cfg.snapshot_name_zone).map(|(s, _)| s).unwrap_or_default();
         let places: Vec<serde_json::Value> = candidates
             .iter()
             .filter_map(|c| RelPath::parse(c, true).ok())

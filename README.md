@@ -152,7 +152,7 @@ unrelated flash-card program. To switch over on hermes:
 
 ```sh
 sudo systemctl disable --now mnemosyne@pthompson13
-sudo dpkg -i /tmp/anamnesis_0.2.1-1_amd64.deb      # removes the old package, copies the restore log
+sudo dpkg -i /tmp/anamnesis_0.2.2-1_amd64.deb      # removes the old package, copies the restore log
 mv ~/.config/mnemosyne ~/.config/anamnesis
 sudo systemctl enable --now anamnesis@pthompson13
 sudo apt purge mnemosyne                              # if it is still listed as "rc"

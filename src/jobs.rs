@@ -158,6 +158,9 @@ impl RestoreLog {
     }
 }
 
+/// Called after every job, which may have changed the live NAS.
+pub type OnDone = Box<dyn Fn() + Send>;
+
 pub struct Jobs {
     jobs: Mutex<VecDeque<Arc<Job>>>,
     next_id: AtomicU64,
@@ -168,7 +171,7 @@ pub struct Jobs {
 const KEEP_JOBS: usize = 50;
 
 impl Jobs {
-    pub fn start(roots: Roots, log: RestoreLog) -> Arc<Self> {
+    pub fn start(roots: Roots, log: RestoreLog, on_done: OnDone) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<Arc<Job>>();
         let log = Arc::new(log);
         let jobs = Arc::new(Self {
@@ -182,6 +185,7 @@ impl Jobs {
             .spawn(move || {
                 for job in rx {
                     run(&job, &roots, &log);
+                    on_done();
                 }
             })
             .expect("spawn restore worker");
@@ -409,7 +413,7 @@ mod tests {
         std::fs::write(roots.recycle_dir.join("pat/x/Copy #1 of g.txt"), "bin").unwrap();
         std::fs::create_dir_all(&roots.nas_root).unwrap();
         let log = RestoreLog::new(&dir.join("state")).unwrap();
-        let jobs = Jobs::start(roots.clone(), log);
+        let jobs = Jobs::start(roots.clone(), log, Box::new(|| {}));
         let who = Who { user: "pat".into(), ip: "192.168.11.53".into(), host: Some("desk".into()) };
         let r = |s: &str| RelPath::parse(s, false).unwrap();
         let job = jobs.submit(

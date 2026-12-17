@@ -6,6 +6,7 @@ listen = "0.0.0.0:8585"
 nas_root = "/NAS"
 snapshot_dir = "/NAS/.zfs/snapshot"
 recycle_dir = "/NAS/.recycle"
+snapshot_name_zone = "utc"       # sanoid writes snapshot names in UTC; "local" if yours don't
 recycle_days = 30                 # matches recycle-clean.timer
 journal_identifier = "smbd_audit"
 share_path = "/NAS"               # how Samba writes paths in the delete log

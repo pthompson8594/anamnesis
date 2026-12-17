@@ -23,6 +23,9 @@ pub struct Config {
     #[serde(default = "default_share_path")]
     pub share_path: String,
     /// Days the recycle bin keeps items (recycle-clean.timer), for "days left".
+    /// Zone of the times in snapshot names: "utc" (sanoid on zues) or "local".
+    #[serde(default)]
+    pub snapshot_name_zone: crate::snapshots::NameZone,
     #[serde(default = "default_recycle_days")]
     pub recycle_days: u32,
     /// Replaces the `journalctl` invocation (argv form); tests feed canned JSON this way.

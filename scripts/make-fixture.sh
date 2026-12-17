@@ -119,6 +119,7 @@ cat > "$ROOT/config.toml" <<EOF
 listen = "127.0.0.1:8585"
 nas_root = "NAS"
 snapshot_dir = "NAS/.zfs/snapshot"
+snapshot_name_zone = "local"     # fixture names are written in local time
 recycle_dir = "NAS/.recycle"
 state_dir = "state"
 journal_cmd = ["cat", "$J"]

@@ -52,6 +52,8 @@ pub struct Scan {
     finished: Mutex<Option<SystemTime>>,
     /// Set when the scan stopped early (cancelled or over budget).
     incomplete: AtomicBool,
+    /// The live side changed after (or while) this scan ran: start a new one on next use.
+    stale: AtomicBool,
     cancel: AtomicBool,
     visited: AtomicUsize,
 }
@@ -74,6 +76,11 @@ impl Scan {
         let mut v: Vec<_> = self.here.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)).collect();
         v.sort_by(|a, b| a.0.cmp(&b.0));
         v
+    }
+
+    /// Differences found directly in `path` (zero if none).
+    pub fn here_at(&self, path: &str) -> Here {
+        self.here.lock().unwrap().get(path).copied().unwrap_or_default()
     }
 
     pub fn progress(&self) -> Progress {
@@ -99,7 +106,9 @@ impl Default for Limits {
         Self {
             max_entries: 5_000_000,
             max_time: Duration::from_secs(30 * 60),
-            ttl: Duration::from_secs(10 * 60),
+            // A full scan of the NAS takes ~5 s, so results are not kept long:
+            // the live side keeps changing.
+            ttl: Duration::from_secs(2 * 60),
         }
     }
 }
@@ -124,7 +133,7 @@ impl Scanner {
             let fresh = match p.finished {
                 None => true, // still running
                 Some(t) => !p.incomplete && t.elapsed().unwrap_or_default() < self.limits.ttl,
-            };
+            } && !s.stale.load(Ordering::Relaxed);
             if fresh && !restart {
                 return s.clone();
             }
@@ -140,6 +149,7 @@ impl Scanner {
             started: Instant::now(),
             finished: Mutex::new(None),
             incomplete: AtomicBool::new(false),
+            stale: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
             visited: AtomicUsize::new(0),
         });
@@ -162,6 +172,37 @@ impl Scanner {
             })
             .expect("spawn scan thread");
         scan
+    }
+}
+
+impl Scanner {
+    /// The scan for `snap`, if one exists; never starts one.
+    pub fn peek(&self, snap: &str) -> Option<Arc<Scan>> {
+        self.scans.lock().unwrap().get(snap).cloned()
+    }
+
+    /// The live NAS changed (a restore or delete ran): every scan must be redone.
+    pub fn invalidate_all(&self) {
+        for s in self.scans.lock().unwrap().values() {
+            s.stale.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// A live listing of `path` disagrees with what `scan` found directly in it,
+    /// so something changed since the scan: mark it stale. Returns true if it
+    /// did. Ignores scans that are still running or finished in the last few
+    /// seconds, so a busy folder cannot trigger a rescan loop.
+    pub fn check_against(&self, scan: &Scan, path: &str, live_here: Here) -> bool {
+        let p = scan.progress();
+        let Some(done) = p.finished else { return false };
+        if p.incomplete || scan.stale.load(Ordering::Relaxed) || done.elapsed().unwrap_or_default() < Duration::from_secs(10) {
+            return false;
+        }
+        if scan.here_at(path) != live_here {
+            scan.stale.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
     }
 }
 
@@ -266,6 +307,20 @@ mod tests {
         let fresh = scanner.get_or_start("snap1", &s, &l, true);
         assert!(!Arc::ptr_eq(&scan, &fresh));
         wait(&fresh);
+
+        // Restores/deletes elsewhere invalidate it.
+        scanner.invalidate_all();
+        let after = scanner.get_or_start("snap1", &s, &l, false);
+        assert!(!Arc::ptr_eq(&fresh, &after));
+        wait(&after);
+
+        // A live listing that disagrees marks it stale (once it is >10 s old).
+        let live_now = Here { deleted: 2, changed: 0, new: 0 };
+        assert!(!scanner.check_against(&after, "a/b/c", live_now), "too fresh to second-guess");
+        *after.finished.lock().unwrap() = Some(SystemTime::now() - Duration::from_secs(30));
+        assert!(!scanner.check_against(&after, "a/b/c", Here { deleted: 1, changed: 0, new: 0 }), "agrees");
+        assert!(scanner.check_against(&after, "a/b/c", live_now));
+        assert!(!Arc::ptr_eq(&after, &scanner.get_or_start("snap1", &s, &l, false)));
 
         // Over budget: stops early, never claims "same" for unvisited folders.
         let tiny = Scanner::new(Limits { max_entries: 0, ..Limits::default() });

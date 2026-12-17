@@ -180,6 +180,9 @@ async function load() {
     const list = await getList(st.path);
     if (seq !== st.loadSeq) return;
     st.list = list;
+    // The server found the cached change scan out of date (this folder changed
+    // since): drop the markers so they are fetched again from a fresh scan.
+    if (list.rescan) { cache.clear(); cache.set(`${st.snap}\n${st.mode}\n${st.path}`, Promise.resolve(list)); clearChanges(); }
     if (st.pendingSelect) {
       st.sel = new Set([st.pendingSelect]);
       st.anchor = st.cursor = st.pendingSelect;

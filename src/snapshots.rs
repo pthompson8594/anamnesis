@@ -1,7 +1,8 @@
 //! Listing sanoid snapshots from `<snapshot_dir>`. Re-listed on every request:
 //! sanoid adds and prunes them every 15 minutes.
 
-use chrono::{Local, NaiveDateTime, TimeZone};
+use chrono::{Local, NaiveDateTime, TimeZone, Utc};
+use serde::Deserialize;
 use regex::Regex;
 use std::{path::Path, sync::LazyLock};
 
@@ -12,22 +13,38 @@ static NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Which clock the times in snapshot names are written in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NameZone {
+    /// sanoid's default on zues: `autosnap_2026-12-17_08:00:35_hourly` is 08:00 UTC.
+    #[default]
+    Utc,
+    /// Names are in the same local zone as this server.
+    Local,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     /// Exact directory name. The only form in which a snapshot name is ever used
     /// to build a path (safety rule 3).
     pub name: String,
-    /// Time from the name: local time on zues, same zone as this server.
+    /// Time from the name, converted to this server's local time.
     pub time: NaiveDateTime,
     pub kind: String,
 }
 
 impl Snapshot {
-    pub fn parse(name: &str) -> Option<Self> {
+    pub fn parse(name: &str, zone: NameZone) -> Option<Self> {
         let c = NAME_RE.captures(name)?;
-        let time =
+        let named =
             NaiveDateTime::parse_from_str(&format!("{} {}", &c[1], &c[2]), "%Y-%m-%d %H:%M:%S")
                 .ok()?;
+        // Local time comes from the zone database for that instant, never a fixed offset.
+        let time = match zone {
+            NameZone::Local => named,
+            NameZone::Utc => Utc.from_utc_datetime(&named).with_timezone(&Local).naive_local(),
+        };
         Some(Self { name: name.to_owned(), time, kind: c[3].to_owned() })
     }
 
@@ -74,13 +91,13 @@ fn human_age(d: chrono::TimeDelta) -> String {
 
 /// Lists snapshots, newest first. Entries whose names don't match are skipped
 /// (and reported separately so the page can say so).
-pub fn list(dir: &Path) -> std::io::Result<(Vec<Snapshot>, Vec<String>)> {
+pub fn list(dir: &Path, zone: NameZone) -> std::io::Result<(Vec<Snapshot>, Vec<String>)> {
     let mut snaps = Vec::new();
     let mut unknown = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-        match Snapshot::parse(&name) {
+        match Snapshot::parse(&name, zone) {
             Some(s) => snaps.push(s),
             None => unknown.push(name),
         }
@@ -96,9 +113,13 @@ mod tests {
 
     #[test]
     fn parses_sanoid_names() {
-        let s = Snapshot::parse("autosnap_2026-12-16_16:17:32_daily").unwrap();
+        let s = Snapshot::parse("autosnap_2026-12-16_16:17:32_daily", NameZone::Local).unwrap();
         assert_eq!(s.kind, "daily");
         assert_eq!(s.time.to_string(), "2026-12-16 16:17:32");
+        // UTC names are shown in local time, whatever this machine's zone is.
+        let u = Snapshot::parse("autosnap_2026-12-17_08:00:35_hourly", NameZone::Utc).unwrap();
+        let expect = Utc.with_ymd_and_hms(2026, 12, 17, 8, 0, 35).unwrap().with_timezone(&Local).naive_local();
+        assert_eq!(u.time, expect);
     }
 
     #[test]
@@ -110,7 +131,7 @@ mod tests {
             "autosnap_2026-13-40_16:17:32_daily",
             "xautosnap_2026-12-16_16:17:32_daily",
         ] {
-            assert!(Snapshot::parse(bad).is_none(), "{bad}");
+            assert!(Snapshot::parse(bad, NameZone::Utc).is_none(), "{bad}");
         }
     }
 
@@ -126,7 +147,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(dir.join(n)).unwrap();
         }
-        let (snaps, unknown) = list(&dir).unwrap();
+        let (snaps, unknown) = list(&dir, NameZone::Local).unwrap();
         let names: Vec<_> = snaps.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(
             names,
@@ -142,7 +163,7 @@ mod tests {
 
     #[test]
     fn day_labels() {
-        let s = Snapshot::parse("autosnap_2026-12-14_00:00:01_daily").unwrap();
+        let s = Snapshot::parse("autosnap_2026-12-14_00:00:01_daily", NameZone::Local).unwrap();
         let d = |x: &str| chrono::NaiveDate::parse_from_str(x, "%Y-%m-%d").unwrap();
         assert_eq!(s.day_label(d("2026-12-14")), "Today");
         assert_eq!(s.day_label(d("2026-12-15")), "Yesterday");

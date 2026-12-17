@@ -154,6 +154,11 @@ async fn serve(cfg: config::Config) -> Result<()> {
     let listen = cfg.listen.clone();
     let log = jobs::RestoreLog::new(&cfg.state_dir()?)
         .with_context(|| format!("creating state dir {}", cfg.state_dir().unwrap_or_default().display()))?;
+    let scanner = Arc::new(scan::Scanner::new(scan::Limits::default()));
+    let on_done = {
+        let scanner = scanner.clone();
+        Box::new(move || scanner.invalidate_all())
+    };
     let jobs = jobs::Jobs::start(
         jobs::Roots {
             nas_root: cfg.nas_root.clone(),
@@ -161,10 +166,11 @@ async fn serve(cfg: config::Config) -> Result<()> {
             recycle_dir: cfg.recycle_dir.clone(),
         },
         log,
+        on_done,
     );
     let state = web::AppState {
         cfg: Arc::new(cfg),
-        scanner: Arc::new(scan::Scanner::new(scan::Limits::default())),
+        scanner,
         jobs,
         hosts: Arc::new(who::HostNames::new()),
     };
