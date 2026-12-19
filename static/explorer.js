@@ -677,6 +677,19 @@ function wantedPaths() {
   return [...want].filter((p) => !st.changes.has(p));
 }
 
+let resumeArmed = false;
+function resumeWhenVisible() {
+  if (resumeArmed) return;
+  resumeArmed = true;
+  document.addEventListener('visibilitychange', function onVis() {
+    if (document.hidden) return;
+    document.removeEventListener('visibilitychange', onVis);
+    resumeArmed = false;
+    requestChanges();
+    if (!changeListTimer && st.mode === 'compare') changeListTimer = setTimeout(loadChangeList, 300);
+  });
+}
+
 function requestChanges(delay = 50) {
   if (st.mode !== 'compare' || !st.snap) { renderScanStatus(); return; }
   if (changesTimer || changesInFlight) return;
@@ -685,6 +698,8 @@ function requestChanges(delay = 50) {
 
 async function pollChanges() {
   changesTimer = null;
+  // A hidden tab doesn't keep the server's scan alive; resume when shown.
+  if (document.hidden) { resumeWhenVisible(); return; }
   const paths = wantedPaths();
   if (!paths.length && !restartScan && st.scan) { renderScanStatus(); return; }
   const gen = changesGen;
@@ -759,6 +774,7 @@ let changeListTimer = null;
 
 async function loadChangeList() {
   changeListTimer = null;
+  if (document.hidden) { resumeWhenVisible(); return; }
   if (st.mode !== 'compare' || !st.snap) return;
   const gen = changesGen;
   try {

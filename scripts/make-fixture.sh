@@ -104,7 +104,7 @@ J=$ROOT/journal.jsonl
   audit "2026-12-16 16:10" "pthompson13|192.168.11.53|patrick-desktop|mkdirat|ok|/NAS/Projects/Scratch"
   audit "2026-12-16 16:20" "pthompson13|192.168.11.53|patrick-desktop|unlinkat|ok|/NAS/Projects/Archive/notes.txt"
   audit "2026-12-16 16:40" "pthompson13|192.168.11.53|patrick-desktop|unlinkat|ok|/NAS/Projects/Archive/notes.txt"
-  # Rename format is a GUESS until checked on hermes (HANDOFF section 3).
+  # Rename format confirmed on hermes 2026-12-17: ...|renameat|ok|<old path>|<new path>
   audit "2026-12-16 16:45" "pthompson13|192.168.11.53|patrick-desktop|renameat|ok|/NAS/Documents/Taxes/2025.pdf|/NAS/Documents/Taxes/2025-filed.pdf"
 } > "$J"
 

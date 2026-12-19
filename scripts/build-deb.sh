@@ -31,7 +31,7 @@ install -Dm644 README.md                        "$R/usr/share/doc/$NAME/README.m
 install -Dm644 packaging/config.example.toml    "$R/usr/share/doc/$NAME/config.example.toml"
 install -Dm644 packaging/copyright              "$R/usr/share/doc/$NAME/copyright"
 DATE=$(date -R)
-printf '%s (%s-%s) unstable; urgency=low\n\n  * 0.2.2: snapshot names read as UTC (snapshot_name_zone); change scan\n    refreshed after restores/deletes and when a folder no longer matches it.\n  * 0.2.1: app icon (tab, header, home screen).\n  * 0.2.0: renamed from mnemosyne (name taken in Debian); delete items from
+printf '%s (%s-%s) unstable; urgency=low\n\n  * 0.2.3: gentler change scan: paced to 25%% duty, lowest CPU priority,\n    stops when no page is watching, results kept 5 minutes.\n  * 0.2.2: snapshot names read as UTC (snapshot_name_zone); change scan\n    refreshed after restores/deletes and when a folder no longer matches it.\n  * 0.2.1: app icon (tab, header, home screen).\n  * 0.2.0: renamed from mnemosyne (name taken in Debian); delete items from
     and empty the recycle bin.\n  * 0.1.0: first release.\n\n -- Patrick (pthompson13) <pthompson13@hermes>  %s\n' \
     "$NAME" "$VERSION" "$REV" "$DATE" | gzip -9n > "$R/usr/share/doc/$NAME/changelog.Debian.gz"
 chmod 644 "$R/usr/share/doc/$NAME/changelog.Debian.gz"

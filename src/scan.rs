@@ -49,6 +49,10 @@ pub struct Scan {
     /// Folders with differences directly in them: where the changes actually are.
     here: Mutex<HashMap<String, Here>>,
     started: Instant,
+    /// Last time a page asked about this scan; it stops when nobody has for a while.
+    last_seen: Mutex<Instant>,
+    /// Start of the current stretch of work, for pacing.
+    slice: Mutex<Instant>,
     finished: Mutex<Option<SystemTime>>,
     /// Set when the scan stopped early (cancelled or over budget).
     incomplete: AtomicBool,
@@ -97,6 +101,11 @@ impl Scan {
 pub struct Limits {
     pub max_entries: usize,
     pub max_time: Duration,
+    /// Fraction of wall time spent working; the rest is paused, so the scan
+    /// never hammers the pool (the metadata lives on the special-vdev SSDs).
+    pub duty: f64,
+    /// Stop (incomplete) when no page has asked about the scan for this long.
+    pub idle_cancel: Duration,
     /// How long finished results are reused before a new scan starts.
     pub ttl: Duration,
 }
@@ -106,9 +115,11 @@ impl Default for Limits {
         Self {
             max_entries: 5_000_000,
             max_time: Duration::from_secs(30 * 60),
+            duty: 0.25,
+            idle_cancel: Duration::from_secs(30),
             // A full scan of the NAS takes ~5 s, so results are not kept long:
             // the live side keeps changing.
-            ttl: Duration::from_secs(2 * 60),
+            ttl: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -135,6 +146,7 @@ impl Scanner {
                 Some(t) => !p.incomplete && t.elapsed().unwrap_or_default() < self.limits.ttl,
             } && !s.stale.load(Ordering::Relaxed);
             if fresh && !restart {
+                *s.last_seen.lock().unwrap() = Instant::now();
                 return s.clone();
             }
         }
@@ -147,6 +159,8 @@ impl Scanner {
             results: Mutex::new(HashMap::new()),
             here: Mutex::new(HashMap::new()),
             started: Instant::now(),
+            last_seen: Mutex::new(Instant::now()),
+            slice: Mutex::new(Instant::now()),
             finished: Mutex::new(None),
             incomplete: AtomicBool::new(false),
             stale: AtomicBool::new(false),
@@ -155,12 +169,24 @@ impl Scanner {
         });
         scans.insert(snap.to_owned(), scan.clone());
         let (s, sr, lr) = (scan.clone(), snap_root.to_path_buf(), live_root.to_path_buf());
-        let (max_entries, max_time) = (self.limits.max_entries, self.limits.max_time);
+        let pace = Pace {
+            max_entries: self.limits.max_entries,
+            max_time: self.limits.max_time,
+            duty: self.limits.duty.clamp(0.05, 1.0),
+            idle_cancel: self.limits.idle_cancel,
+        };
         std::thread::Builder::new()
             .name("change-scan".into())
             .spawn(move || {
+                // Background work: lowest CPU priority for this thread. (I/O
+                // priority would be ignored by ZFS, hence the pacing in walk.)
+                // SAFETY: plain syscalls on the calling thread's own id.
+                unsafe {
+                    libc::setpriority(libc::PRIO_PROCESS as _, libc::gettid() as _, 19);
+                }
                 let t = Instant::now();
-                walk(&s, &sr, &lr, String::new(), max_entries, max_time);
+                *s.slice.lock().unwrap() = Instant::now();
+                walk(&s, &sr, &lr, String::new(), &pace);
                 *s.finished.lock().unwrap() = Some(SystemTime::now());
                 tracing::info!(
                     "change scan of {} done in {:.1}s, {} entries{}",
@@ -208,10 +234,31 @@ impl Scanner {
 
 /// Post-order walk of one folder present on both sides. Returns whether
 /// anything at or below it differs, and records that for `rel`.
-fn walk(scan: &Scan, snap: &Path, live: &Path, rel: String, max_entries: usize, max_time: Duration) -> bool {
+struct Pace {
+    max_entries: usize,
+    max_time: Duration,
+    duty: f64,
+    idle_cancel: Duration,
+}
+
+/// After each folder: once a stretch of work passes 50 ms, pause long enough
+/// that work is only `duty` of the wall time.
+fn pace(scan: &Scan, p: &Pace) {
+    if p.duty >= 1.0 {
+        return;
+    }
+    let worked = scan.slice.lock().unwrap().elapsed();
+    if worked >= Duration::from_millis(50) {
+        std::thread::sleep(worked.mul_f64((1.0 - p.duty) / p.duty));
+        *scan.slice.lock().unwrap() = Instant::now();
+    }
+}
+
+fn walk(scan: &Scan, snap: &Path, live: &Path, rel: String, p: &Pace) -> bool {
     if scan.cancel.load(Ordering::Relaxed)
-        || scan.visited.load(Ordering::Relaxed) > max_entries
-        || scan.started.elapsed() > max_time
+        || scan.visited.load(Ordering::Relaxed) > p.max_entries
+        || scan.started.elapsed() > p.max_time
+        || scan.last_seen.lock().unwrap().elapsed() > p.idle_cancel
     {
         scan.incomplete.store(true, Ordering::Relaxed);
         return false; // not recorded: the UI keeps showing it as pending/unknown
@@ -225,6 +272,7 @@ fn walk(scan: &Scan, snap: &Path, live: &Path, rel: String, max_entries: usize, 
         }
     };
     scan.visited.fetch_add(sl.entries.len() + ll.entries.len(), Ordering::Relaxed);
+    pace(scan, p);
     let mut here = Here::default();
     let mut subdirs: Vec<String> = Vec::new();
     for row in listing::compare(&sl.entries, &ll.entries) {
@@ -243,7 +291,7 @@ fn walk(scan: &Scan, snap: &Path, live: &Path, rel: String, max_entries: usize, 
     let mut complete = true;
     for name in subdirs {
         let child_rel = if top { name.clone() } else { format!("{rel}/{name}") };
-        differs |= walk(scan, &snap.join(&name), &live.join(&name), child_rel.clone(), max_entries, max_time);
+        differs |= walk(scan, &snap.join(&name), &live.join(&name), child_rel.clone(), p);
         if scan.get(&child_rel).is_none() {
             complete = false; // child was cut off
         }
@@ -321,6 +369,13 @@ mod tests {
         assert!(!scanner.check_against(&after, "a/b/c", Here { deleted: 1, changed: 0, new: 0 }), "agrees");
         assert!(scanner.check_against(&after, "a/b/c", live_now));
         assert!(!Arc::ptr_eq(&after, &scanner.get_or_start("snap1", &s, &l, false)));
+
+        // Nobody watching: stops early (and is redone on the next request).
+        let idle = Scanner::new(Limits { idle_cancel: Duration::ZERO, ..Limits::default() });
+        let gone = idle.get_or_start("snap1", &s, &l, false);
+        wait(&gone);
+        assert!(gone.progress().incomplete);
+        assert!(!Arc::ptr_eq(&gone, &idle.get_or_start("snap1", &s, &l, false)));
 
         // Over budget: stops early, never claims "same" for unvisited folders.
         let tiny = Scanner::new(Limits { max_entries: 0, ..Limits::default() });
